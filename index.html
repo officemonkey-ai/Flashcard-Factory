@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Flashcard Factory v1.0</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@400;700&family=Noto+Serif+SC:wght@400;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        /* Typography */
+        body { font-family: 'Inter', sans-serif; background-color: #f1f5f9; overflow: hidden; }
+        .font-sans-sc { font-family: 'Noto Sans SC', sans-serif; }
+        .font-serif-sc { font-family: 'Noto Serif SC', serif; }
+        .font-brush-sc { font-family: 'Ma Shan Zheng', cursive; }
+
+        /* The Scalable Stage */
+        #stage-wrapper {
+            width: 100%;
+            height: calc(100vh - 140px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            position: relative;
+            touch-action: none;
+        }
+
+        /* The Physical A4 Sheet */
+        .a4-sheet {
+            width: 210mm; height: 297mm;
+            background: white;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+            position: absolute;
+            display: flex; flex-direction: column;
+            justify-content: space-evenly; align-items: center;
+            padding: 10mm 0; 
+            transform-origin: center center;
+        }
+
+        /* Card Styles */
+        .card-frame {
+            border: 2px dashed #cbd5e1;
+            position: relative; overflow: hidden;
+            background-color: #f8fafc;
+            transition: all 0.2s ease-in-out;
+            box-sizing: border-box; 
+            border-radius: 4px;
+        }
+        
+        .card-frame.active { border-color: #3b82f6; box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.2); }
+
+        /* --- THE FIX IS HERE --- */
+        .card-image { 
+            position: absolute; 
+            transform-origin: center; 
+            cursor: grab;
+            /* Override Tailwind's default max-width: 100% to prevent distortion */
+            max-width: none; 
+            max-height: none;
+        }
+        .card-image:active { cursor: grabbing; }
+
+        /* Text Styles */
+        .card-text-container {
+            width: 100%; height: 100%;
+            display: flex; align-items: center; justify-content: center;
+            padding: 10px; text-align: center; color: #1e293b;
+            overflow: hidden; box-sizing: border-box;
+        }
+        
+        .rich-input {
+            width: 100%; outline: none; background: transparent;
+            cursor: text; 
+            white-space: pre-wrap; 
+            word-break: break-word; 
+            line-height: 1.25;
+            position: relative;
+            top: 0px; 
+        }
+        
+        .rich-input:empty:before {
+            content: attr(data-placeholder); color: #94a3b8; font-style: italic; font-size: 24px; font-family: 'Inter', sans-serif;
+        }
+
+        /* UI Elements */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(8px);
+            border-top: 1px solid #e2e8f0;
+        }
+
+        .tool-btn {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            padding: 8px 12px; border-radius: 8px; color: #64748b; transition: all 0.2s;
+            font-size: 0.75rem; font-weight: 500;
+        }
+        .tool-btn i { font-size: 1.25rem; margin-bottom: 4px; }
+        .tool-btn.active { color: #2563eb; background-color: #eff6ff; }
+        
+        .dim-input {
+            width: 50px; text-align: center; padding: 4px; border-radius: 4px;
+            border: 1px solid #cbd5e1; font-size: 0.85rem; color: #334155;
+        }
+        .dim-input:focus { border-color: #3b82f6; outline: none; }
+
+        #offscreen-render {
+            position: fixed; top: 0; left: 0; z-index: -1000; 
+            background: white; display: flex; align-items: center; justify-content: center;
+            text-align: center; color: #1f2937; box-sizing: border-box;
+            white-space: pre-wrap; word-break: break-word; line-height: 1.25; opacity: 1; pointer-events: none;
+        }
+
+        .toast {
+            position: fixed; top: 20px; left: 50%; transform: translateX(-50%) translateY(-100px);
+            background: #1e293b; color: white; padding: 10px 20px;
+            border-radius: 20px; transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            z-index: 100; font-size: 0.9rem; font-weight: 500;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        .toast.show { transform: translateX(-50%) translateY(0); }
+    </style>
+</head>
+<body class="text-slate-700">
+
+    <header class="bg-white border-b border-slate-200 h-16 flex items-center justify-between px-4 z-20 relative">
+        <div class="flex items-center gap-2">
+            <div class="bg-blue-600 text-white w-8 h-8 rounded-lg flex items-center justify-center text-sm shadow-md hidden sm:flex">
+                <i class="fa-solid fa-layer-group"></i>
+            </div>
+            
+            <div class="flex items-center gap-2 border-r pr-4 mr-2">
+                <div class="flex flex-col items-end">
+                    <span class="text-[0.65rem] font-bold text-slate-400 uppercase tracking-wide">Size (cm)</span>
+                    <div class="flex items-center gap-1">
+                        <input type="number" id="dim-w" value="15.2" step="0.1" class="dim-input" onchange="app.updateDimensions()">
+                        <span class="text-slate-300 text-xs">x</span>
+                        <input type="number" id="dim-h" value="10.2" step="0.1" class="dim-input" onchange="app.updateDimensions()">
+                    </div>
+                </div>
+            </div>
+
+            <h1 class="text-sm font-bold text-slate-800 hidden md:block">Flashcard Factory v1.0</h1>
+        </div>
+        
+        <div class="flex gap-2">
+             <input type="file" id="file-load" accept=".fc,.json" class="hidden" onchange="app.loadProject(this)">
+             <input type="file" id="img-upload-trigger" accept="image/*" class="hidden" onchange="app.handleImageUpload(this)">
+
+             <button onclick="document.getElementById('file-load').click()" class="p-2 text-slate-500 hover:bg-slate-100 rounded-lg transition" title="Load Project">
+                 <i class="fa-solid fa-folder-open"></i>
+             </button>
+             <button onclick="app.saveProject()" class="p-2 text-slate-500 hover:bg-slate-100 rounded-lg transition" title="Save Project">
+                 <i class="fa-solid fa-floppy-disk"></i>
+             </button>
+             <button onclick="app.generatePDF()" class="ml-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-sm font-semibold shadow-md transition active:scale-95 flex items-center gap-2">
+                 <span class="hidden sm:inline">Export PDF</span> <i class="fa-solid fa-print"></i>
+             </button>
+        </div>
+    </header>
+
+    <div id="stage-wrapper">
+        <div class="a4-sheet" id="sheet">
+            
+            <div class="relative group">
+                <div class="absolute -left-8 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-300 rotate-180" style="writing-mode: vertical-rl;">TOP</div>
+                <div id="card-0" class="card-frame" 
+                     ondrop="app.handleDrop(event, 0)" ondragover="app.handleDragOver(event, 0)" ondragleave="app.handleDragLeave(event, 0)" 
+                     onclick="app.handleCardClick(0)">
+                     
+                     <div id="placeholder-0" class="absolute inset-0 flex flex-col items-center justify-center text-slate-300 pointer-events-none transition-opacity duration-200">
+                         <i class="fa-regular fa-image text-4xl mb-2 opacity-50"></i>
+                         <span class="text-xs font-medium">Add Image</span>
+                     </div>
+                     <img id="img-0" class="card-image hidden" draggable="false">
+                     <div id="text-container-0" class="card-text-container hidden">
+                         <div id="rich-input-0" class="rich-input" contenteditable="true" data-placeholder="Type..." oninput="app.updateText(0)"></div>
+                     </div>
+                </div>
+            </div>
+
+            <div class="w-full border-b border-dashed border-slate-300 absolute top-1/2 left-0 pointer-events-none"></div>
+
+            <div class="relative group">
+                <div class="absolute -left-8 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-300 rotate-180" style="writing-mode: vertical-rl;">BOTTOM</div>
+                <div id="card-1" class="card-frame" 
+                     ondrop="app.handleDrop(event, 1)" ondragover="app.handleDragOver(event, 1)" ondragleave="app.handleDragLeave(event, 1)" 
+                     onclick="app.handleCardClick(1)">
+                     
+                     <div id="placeholder-1" class="absolute inset-0 flex flex-col items-center justify-center text-slate-300 pointer-events-none transition-opacity duration-200">
+                         <i class="fa-regular fa-image text-4xl mb-2 opacity-50"></i>
+                         <span class="text-xs font-medium">Add Image</span>
+                     </div>
+                     <img id="img-1" class="card-image hidden" draggable="false">
+                     <div id="text-container-1" class="card-text-container hidden">
+                         <div id="rich-input-1" class="rich-input" contenteditable="true" data-placeholder="Type..." oninput="app.updateText(1)"></div>
+                     </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <div class="fixed bottom-0 left-0 w-full glass-panel pb-safe z-30 flex flex-col">
+        
+        <div id="context-controls" class="px-6 py-4 border-b border-slate-100 hidden">
+            
+            <div id="ctrl-image" class="hidden flex items-center gap-4">
+                <button onclick="app.rotateImage(-90)" class="w-8 h-8 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-md transition" title="Rotate Left">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </button>
+                <button onclick="app.rotateImage(90)" class="w-8 h-8 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-md transition" title="Rotate Right">
+                    <i class="fa-solid fa-rotate-right"></i>
+                </button>
+                <button onclick="app.clearImage()" class="w-8 h-8 flex items-center justify-center bg-red-50 hover:bg-red-100 text-red-500 rounded-md transition" title="Remove Image">
+                    <i class="fa-solid fa-trash"></i>
+                </button>
+                <div class="w-px h-6 bg-slate-200 mx-2"></div>
+                <span class="text-xs font-bold text-slate-400 uppercase tracking-wider">Zoom</span>
+                <input type="range" min="0.1" max="3" step="0.05" value="1" id="zoom-slider" class="flex-1 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600">
+            </div>
+
+            <div id="ctrl-text" class="hidden flex flex-col gap-3">
+                <div class="flex items-center gap-4">
+                    <span class="text-xs font-bold text-slate-400 uppercase tracking-wider w-8">Font</span>
+                    <select id="font-select" class="flex-1 p-2 text-sm border border-slate-200 rounded-md bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                        <option value="font-sans-sc">Standard (Sans)</option>
+                        <option value="font-serif-sc">Formal (Serif)</option>
+                        <option value="font-brush-sc">Calligraphy (Brush)</option>
+                    </select>
+                </div>
+                <div class="flex items-center gap-4">
+                    <span class="text-xs font-bold text-slate-400 uppercase tracking-wider w-8">Size</span>
+                    <input type="range" min="12" max="120" step="2" value="32" id="font-size-slider" class="flex-1 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600">
+                    
+                    <div class="flex gap-1 ml-2">
+                        <button onclick="app.nudgeText(-5)" class="w-8 h-8 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-md" title="Move Text Up">
+                            <i class="fa-solid fa-arrow-up"></i>
+                        </button>
+                        <button onclick="app.nudgeText(5)" class="w-8 h-8 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-md" title="Move Text Down">
+                            <i class="fa-solid fa-arrow-down"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex justify-around p-2">
+            <button onclick="app.setMode('front')" id="btn-mode-front" class="tool-btn active w-full">
+                <i class="fa-regular fa-image"></i>
+                <span>Front (Images)</span>
+            </button>
+            <div class="w-px bg-slate-200 my-1 mx-2"></div>
+            <button onclick="app.setMode('back')" id="btn-mode-back" class="tool-btn w-full">
+                <i class="fa-solid fa-font"></i>
+                <span>Back (Text)</span>
+            </button>
+        </div>
+    </div>
+
+    <div id="offscreen-render"></div>
+    <div id="toast" class="toast">Action Successful</div>
+
+    <script>
+        const { jsPDF } = window.jspdf;
+
+        class FlashcardApp {
+            constructor() {
+                this.cards = [
+                    { id: 0, imageSrc: null, text: "", zoom: 1, panX: 0, panY: 0, rotation: 0, baseScale: 1, fontSize: 40, fontClass: 'font-sans-sc', textTop: 0 },
+                    { id: 1, imageSrc: null, text: "", zoom: 1, panX: 0, panY: 0, rotation: 0, baseScale: 1, fontSize: 40, fontClass: 'font-sans-sc', textTop: 0 }
+                ];
+                
+                this.currentMode = 'front';
+                this.selectedCardIndex = null;
+                this.isDragging = false;
+                this.dragStartX = 0;
+                this.dragStartY = 0;
+                
+                // Defaults (4R)
+                this.cardW_mm = 152.4; 
+                this.cardH_mm = 101.6;
+                this.mmToPx = 3.7795; 
+                this.cardW_px = 0; 
+                this.cardH_px = 0;
+
+                this.initListeners();
+                this.updateDimensions(false); 
+                window.addEventListener('resize', () => this.fitToScreen());
+            }
+
+            initListeners() {
+                document.addEventListener('mouseup', () => this.isDragging = false);
+                document.addEventListener('touchend', () => this.isDragging = false);
+                
+                document.addEventListener('mousemove', (e) => this.handlePointerMove(e.clientX, e.clientY));
+                document.addEventListener('touchmove', (e) => {
+                    if(this.isDragging) e.preventDefault(); 
+                    this.handlePointerMove(e.touches[0].clientX, e.touches[0].clientY);
+                }, { passive: false });
+
+                document.getElementById('zoom-slider').addEventListener('input', (e) => {
+                    if (this.selectedCardIndex !== null && this.currentMode === 'front') {
+                        this.cards[this.selectedCardIndex].zoom = parseFloat(e.target.value);
+                        this.applyImageTransforms(this.selectedCardIndex);
+                    }
+                });
+
+                document.getElementById('font-size-slider').addEventListener('input', (e) => {
+                    if (this.selectedCardIndex !== null && this.currentMode === 'back') {
+                        const size = parseInt(e.target.value);
+                        this.cards[this.selectedCardIndex].fontSize = size;
+                        this.applyTextStyles(this.selectedCardIndex);
+                    }
+                });
+
+                document.getElementById('font-select').addEventListener('change', (e) => {
+                    if (this.selectedCardIndex !== null && this.currentMode === 'back') {
+                        this.cards[this.selectedCardIndex].fontClass = e.target.value;
+                        this.applyTextStyles(this.selectedCardIndex);
+                    }
+                });
+            }
+
+            updateDimensions(warn = true) {
+                const wInput = document.getElementById('dim-w');
+                const hInput = document.getElementById('dim-h');
+                
+                let w_cm = parseFloat(wInput.value);
+                let h_cm = parseFloat(hInput.value);
+
+                if(isNaN(w_cm) || w_cm < 2) w_cm = 5;
+                if(isNaN(h_cm) || h_cm < 2) h_cm = 5;
+                if(w_cm > 20) w_cm = 20; 
+                if(h_cm > 14) h_cm = 14; 
+
+                wInput.value = w_cm;
+                hInput.value = h_cm;
+
+                this.cardW_mm = w_cm * 10;
+                this.cardH_mm = h_cm * 10;
+                this.cardW_px = this.cardW_mm * this.mmToPx;
+                this.cardH_px = this.cardH_mm * this.mmToPx;
+
+                const frames = document.querySelectorAll('.card-frame');
+                frames.forEach(f => {
+                    f.style.width = this.cardW_mm + 'mm';
+                    f.style.height = this.cardH_mm + 'mm';
+                });
+
+                this.cards.forEach((c, index) => {
+                    if(c.imageSrc) {
+                        const i = new Image();
+                        i.onload = () => {
+                            c.baseScale = Math.max(this.cardW_px/i.width, this.cardH_px/i.height);
+                            this.applyImageTransforms(index);
+                        }
+                        i.src = c.imageSrc;
+                    }
+                });
+
+                this.fitToScreen();
+                if(warn) this.showToast("Size Updated");
+            }
+
+            fitToScreen() {
+                const wrapper = document.getElementById('stage-wrapper');
+                const sheet = document.getElementById('sheet');
+                
+                const wW = wrapper.clientWidth;
+                const wH = wrapper.clientHeight;
+                const sheetW = 210 * this.mmToPx;
+                const sheetH = 297 * this.mmToPx;
+                const margin = 20; 
+                
+                let scale = Math.min((wW - margin * 2) / sheetW, (wH - margin * 2) / sheetH);
+                if (scale > 1.2) scale = 1.2; 
+                
+                sheet.style.transform = `scale(${scale})`;
+                this.currentScale = scale;
+            }
+
+            setMode(mode) {
+                this.currentMode = mode;
+                const btnFront = document.getElementById('btn-mode-front');
+                const btnBack = document.getElementById('btn-mode-back');
+                
+                if (mode === 'front') {
+                    btnFront.classList.add('active');
+                    btnBack.classList.remove('active');
+                    document.getElementById('ctrl-text').classList.add('hidden');
+                } else {
+                    btnBack.classList.add('active');
+                    btnFront.classList.remove('active');
+                    document.getElementById('ctrl-image').classList.add('hidden');
+                }
+                
+                if(this.selectedCardIndex !== null) this.selectCard(this.selectedCardIndex);
+                else document.getElementById('context-controls').classList.add('hidden');
+                
+                this.render();
+            }
+
+            handleCardClick(index) {
+                this.selectCard(index);
+                if (this.currentMode === 'front' && !this.cards[index].imageSrc) {
+                    document.getElementById('img-upload-trigger').click();
+                }
+            }
+
+            handleDragOver(e, index) { e.preventDefault(); }
+            handleDragLeave(e, index) { }
+
+            handleImageUpload(input) {
+                const file = input.files[0];
+                if(file && this.selectedCardIndex !== null) {
+                    const mockEvent = { dataTransfer: { files: [file] }, preventDefault: ()=>{} };
+                    this.handleDrop(mockEvent, this.selectedCardIndex);
+                }
+                input.value = ''; 
+            }
+
+            handleDrop(e, index) {
+                e.preventDefault();
+                if (this.currentMode !== 'front') { this.showToast("Switch to Front Mode"); return; }
+                const file = e.dataTransfer.files[0];
+                if (file && file.type.startsWith('image/')) {
+                    this.processImage(file, index);
+                }
+            }
+            
+            async processImage(file, index) {
+                const compressed = await this.compressImage(file);
+                const card = this.cards[index];
+                card.imageSrc = compressed;
+                card.zoom = 1; card.panX = 0; card.panY = 0; card.rotation = 0;
+                
+                const img = new Image();
+                img.onload = () => {
+                    const scaleW = this.cardW_px / img.width;
+                    const scaleH = this.cardH_px / img.height;
+                    card.baseScale = Math.max(scaleW, scaleH);
+                    
+                    this.selectCard(index);
+                    this.render();
+                    this.showToast("Image Added");
+                };
+                img.src = compressed;
+            }
+
+            compressImage(file) {
+                return new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.readAsDataURL(file);
+                    reader.onload = (e) => {
+                        const img = new Image();
+                        img.onload = () => {
+                            const canvas = document.createElement('canvas');
+                            const MAX = 3000; 
+                            if (img.width < MAX) { resolve(e.target.result); return; }
+                            const scale = MAX / img.width;
+                            canvas.width = MAX; canvas.height = img.height * scale;
+                            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                            resolve(canvas.toDataURL('image/jpeg', 0.95)); 
+                        };
+                        img.src = e.target.result;
+                    }
+                });
+            }
+
+            clearImage() {
+                if (this.selectedCardIndex !== null && this.currentMode === 'front') {
+                    const card = this.cards[this.selectedCardIndex];
+                    if(card.imageSrc) {
+                        card.imageSrc = null;
+                        card.zoom = 1; card.panX = 0; card.panY = 0; card.rotation = 0;
+                        this.render();
+                        this.showToast("Image Removed");
+                    }
+                }
+            }
+            
+            nudgeText(delta) {
+                if (this.selectedCardIndex !== null && this.currentMode === 'back') {
+                    const card = this.cards[this.selectedCardIndex];
+                    if(!card.textTop) card.textTop = 0;
+                    card.textTop += delta;
+                    this.applyTextStyles(this.selectedCardIndex);
+                }
+            }
+
+            selectCard(index) {
+                this.selectedCardIndex = index;
+                [0, 1].forEach(i => document.getElementById(`card-${i}`)?.classList.remove('active'));
+                document.getElementById(`card-${index}`)?.classList.add('active');
+                
+                const ctxControls = document.getElementById('context-controls');
+                ctxControls.classList.remove('hidden');
+
+                const card = this.cards[index];
+
+                if (this.currentMode === 'front') {
+                    document.getElementById('ctrl-image').classList.remove('hidden');
+                    document.getElementById('ctrl-text').classList.add('hidden');
+                    document.getElementById('zoom-slider').value = card.zoom;
+                } else {
+                    document.getElementById('ctrl-image').classList.add('hidden');
+                    document.getElementById('ctrl-text').classList.remove('hidden');
+                    document.getElementById('font-size-slider').value = card.fontSize || 40;
+                    document.getElementById('font-select').value = card.fontClass || 'font-sans-sc';
+                    
+                    setTimeout(() => {
+                          const el = document.getElementById(`rich-input-${index}`);
+                          if(el) el.focus();
+                    }, 100);
+                }
+            }
+
+            rotateImage(deg) {
+                if (this.selectedCardIndex !== null && this.currentMode === 'front') {
+                    const card = this.cards[this.selectedCardIndex];
+                    if(!card.rotation) card.rotation = 0;
+                    card.rotation = (card.rotation + deg) % 360;
+                    this.applyImageTransforms(this.selectedCardIndex);
+                }
+            }
+
+            handlePointerMove(clientX, clientY) {
+                if (this.selectedCardIndex === null || !this.isDragging || this.currentMode !== 'front') return;
+                
+                const card = this.cards[this.selectedCardIndex];
+                const deltaX = (clientX - this.dragStartX) / this.currentScale;
+                const deltaY = (clientY - this.dragStartY) / this.currentScale;
+                
+                card.panX += deltaX;
+                card.panY += deltaY;
+                
+                this.dragStartX = clientX;
+                this.dragStartY = clientY;
+                
+                this.applyImageTransforms(this.selectedCardIndex);
+            }
+
+            render() {
+                this.cards.forEach(card => {
+                    const imgEl = document.getElementById(`img-${card.id}`);
+                    const txtContainer = document.getElementById(`text-container-${card.id}`);
+                    const richInput = document.getElementById(`rich-input-${card.id}`);
+                    const placeholder = document.getElementById(`placeholder-${card.id}`);
+
+                    if (this.currentMode === 'front') {
+                        txtContainer.classList.add('hidden');
+                        if (card.imageSrc) {
+                            imgEl.classList.remove('hidden');
+                            imgEl.src = card.imageSrc;
+                            placeholder.classList.add('hidden');
+                            this.applyImageTransforms(card.id);
+                            
+                            const startDrag = (clientX, clientY) => {
+                                this.isDragging = true;
+                                this.dragStartX = clientX;
+                                this.dragStartY = clientY;
+                                this.selectCard(card.id);
+                            };
+
+                            imgEl.onmousedown = (e) => { e.preventDefault(); startDrag(e.clientX, e.clientY); };
+                            imgEl.ontouchstart = (e) => { startDrag(e.touches[0].clientX, e.touches[0].clientY); };
+                            
+                        } else {
+                            imgEl.classList.add('hidden');
+                            placeholder.classList.remove('hidden');
+                        }
+                    } else {
+                        imgEl.classList.add('hidden');
+                        placeholder.classList.add('hidden');
+                        txtContainer.classList.remove('hidden');
+                        
+                        if (richInput.innerText !== card.text) richInput.innerText = card.text;
+                        this.applyTextStyles(card.id);
+                    }
+                });
+            }
+
+            applyImageTransforms(index) {
+                const card = this.cards[index];
+                const imgEl = document.getElementById(`img-${index}`);
+                if (!imgEl || !card.imageSrc) return;
+                
+                imgEl.style.width = (imgEl.naturalWidth * card.baseScale) + "px";
+                imgEl.style.height = (imgEl.naturalHeight * card.baseScale) + "px";
+                
+                const centerX = (this.cardW_px - (imgEl.naturalWidth * card.baseScale)) / 2;
+                const centerY = (this.cardH_px - (imgEl.naturalHeight * card.baseScale)) / 2;
+                
+                const rot = card.rotation || 0;
+                imgEl.style.transform = `translate(${centerX + card.panX}px, ${centerY + card.panY}px) scale(${card.zoom}) rotate(${rot}deg)`;
+            }
+
+            applyTextStyles(index) {
+                const card = this.cards[index];
+                const input = document.getElementById(`rich-input-${index}`);
+                if (!input) return;
+                
+                input.className = `rich-input ${card.fontClass}`;
+                input.style.fontSize = `${card.fontSize}px`;
+                
+                // AUTO OPTICAL CENTER FORMULA
+                const autoShift = -0.135 * card.fontSize;
+                const manual = card.textTop || 0;
+                input.style.top = `${manual + autoShift}px`;
+            }
+
+            updateText(index) {
+                const el = document.getElementById(`rich-input-${index}`);
+                this.cards[index].text = el.innerText;
+            }
+
+            saveProject() {
+                const data = { 
+                    version: "1.0", 
+                    timestamp: Date.now(), 
+                    cards: this.cards,
+                    dimensions: { w: this.cardW_mm, h: this.cardH_mm }
+                };
+                const blob = new Blob([JSON.stringify(data)], {type: "application/json"});
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `flashcards-v1.0.fc`;
+                a.click();
+                this.showToast("Project Saved");
+            }
+
+            loadProject(input) {
+                const file = input.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    const data = JSON.parse(e.target.result);
+                    if(data.cards) {
+                        this.cards = data.cards;
+                        
+                        if(data.dimensions) {
+                            document.getElementById('dim-w').value = data.dimensions.w / 10;
+                            document.getElementById('dim-h').value = data.dimensions.h / 10;
+                            this.updateDimensions(false);
+                        } else {
+                            document.getElementById('dim-w').value = 15.2;
+                            document.getElementById('dim-h').value = 10.2;
+                            this.updateDimensions(false);
+                        }
+
+                        this.setMode('front');
+                        this.showToast("Loading Images...");
+
+                        const imageLoadPromises = this.cards.map(c => {
+                            return new Promise((resolve) => {
+                                if(!c.fontSize) c.fontSize = 40; 
+                                if(!c.rotation) c.rotation = 0;
+                                if(!c.textTop) c.textTop = 0;
+                                
+                                if(c.imageSrc) {
+                                    const i = new Image();
+                                    i.onload = () => {
+                                        c.baseScale = Math.max(this.cardW_px/i.width, this.cardH_px/i.height);
+                                        resolve();
+                                    };
+                                    i.onerror = resolve; 
+                                    i.src = c.imageSrc;
+                                } else {
+                                    resolve();
+                                }
+                            });
+                        });
+
+                        await Promise.all(imageLoadPromises);
+                        this.render();
+                        this.showToast("Project Loaded");
+                    }
+                };
+                reader.readAsText(file);
+                input.value = ''; 
+            }
+
+            async generatePDF() {
+                this.showToast("Generating PDF...");
+                window.scrollTo(0,0); 
+                
+                const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+                const cardW = this.cardW_mm; 
+                const cardH = this.cardH_mm;
+                const marginX = (210 - cardW) / 2; 
+                
+                const topY = 74.25 - (cardH / 2);
+                const botY = 222.75 - (cardH / 2);
+                const positions = [{ x: marginX, y: topY }, { x: marginX, y: botY }];
+
+                // PAGE 1: IMAGES
+                for (let i = 0; i < 2; i++) {
+                    const card = this.cards[i];
+                    if (card.imageSrc) {
+                        const canvas = document.createElement('canvas');
+                        const scaleFactor = 4; 
+                        const pxW = cardW * this.mmToPx * scaleFactor; 
+                        const pxH = cardH * this.mmToPx * scaleFactor;
+                        canvas.width = pxW; canvas.height = pxH;
+                        const ctx = canvas.getContext('2d');
+                        
+                        ctx.fillStyle = "#ffffff"; ctx.fillRect(0,0, pxW, pxH);
+                        ctx.beginPath(); ctx.rect(0, 0, pxW, pxH); ctx.clip();
+
+                        const img = new Image(); img.src = card.imageSrc;
+                        await new Promise(r => img.onload = r);
+
+                        const canvasBaseScale = Math.max(pxW / img.width, pxH / img.height);
+                        
+                        const centerX = (pxW - (img.width * canvasBaseScale)) / 2;
+                        const centerY = (pxH - (img.height * canvasBaseScale)) / 2;
+                        const panScale = scaleFactor;
+
+                        ctx.translate(centerX + (card.panX * panScale), centerY + (card.panY * panScale));
+                        const imgDisplayW = img.width * canvasBaseScale;
+                        const imgDisplayH = img.height * canvasBaseScale;
+                        
+                        ctx.translate(imgDisplayW/2, imgDisplayH/2);
+                        ctx.scale(card.zoom, card.zoom);
+                        ctx.rotate((card.rotation || 0) * Math.PI / 180);
+                        ctx.translate(-imgDisplayW/2, -imgDisplayH/2);
+                        
+                        ctx.drawImage(img, 0, 0, imgDisplayW, imgDisplayH);
+
+                        doc.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', positions[i].x, positions[i].y, cardW, cardH);
+                    }
+                    doc.setDrawColor(80, 80, 80); doc.setLineWidth(0.3); doc.setLineDashPattern([3, 2], 0); 
+                    doc.rect(positions[i].x, positions[i].y, cardW, cardH); 
+                }
+
+                // PAGE 2: TEXT
+                doc.addPage();
+                
+                for (let i = 0; i < 2; i++) {
+                    const card = this.cards[i];
+                    if (card.text) {
+                        const original = document.getElementById('text-container-' + i);
+                        const clone = original.cloneNode(true);
+                        
+                        clone.classList.remove('hidden');
+                        clone.style.position = 'fixed'; clone.style.top = '0px'; clone.style.left = '0px';
+                        clone.style.width = this.cardW_px + 'px'; 
+                        clone.style.height = this.cardH_px + 'px';
+                        clone.style.zIndex = '-9999'; clone.style.background = 'white'; clone.style.margin = '0';
+                        clone.style.transform = 'none'; 
+                        
+                        const richInput = clone.querySelector('.rich-input');
+                        if(richInput) {
+                            richInput.innerText = card.text;
+                            
+                            // AUTO + MANUAL SHIFT (Relative Positioning)
+                            const autoShift = -0.5 * card.fontSize;
+                            const manual = card.textTop || 0;
+                            richInput.style.position = 'relative'; 
+                            richInput.style.top = `${manual + autoShift}px`;
+                        }
+
+                        document.body.appendChild(clone);
+                        
+                        const canvas = await html2canvas(clone, { 
+                            scale: 4, backgroundColor: "#ffffff",
+                            scrollX: 0, scrollY: 0,
+                            windowWidth: document.documentElement.offsetWidth,
+                            windowHeight: document.documentElement.offsetHeight,
+                            logging: false 
+                        });
+                        document.body.removeChild(clone);
+
+                        doc.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', positions[i].x, positions[i].y, cardW, cardH);
+                    }
+                    doc.setDrawColor(80, 80, 80); doc.setLineWidth(0.3); doc.setLineDashPattern([3, 2], 0);
+                    doc.rect(positions[i].x, positions[i].y, cardW, cardH);
+                }
+
+                doc.save('flashcards-v1.0.pdf');
+                this.showToast("PDF Downloaded!");
+            }
+
+            showToast(msg) {
+                const t = document.getElementById('toast');
+                t.innerText = msg; t.classList.add('show');
+                setTimeout(() => t.classList.remove('show'), 2000);
+            }
+        }
+
+        const app = new FlashcardApp();
+    </script>
+</body>
+</html>
